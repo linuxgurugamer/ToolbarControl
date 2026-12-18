@@ -50,8 +50,9 @@ namespace ToolbarControl_NS
         {
             if (oldDebugMode != debugMode)
             {
-                ConfigInfo.Instance.SaveData();
+                // Update first: if saving fails it must not be retried every frame
                 oldDebugMode = debugMode;
+                ConfigInfo.Instance.SaveData(debugMode);
             }
             return true;
         }
