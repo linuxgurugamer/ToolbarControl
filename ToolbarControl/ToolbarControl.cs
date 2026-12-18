@@ -174,19 +174,15 @@ namespace ToolbarControl_NS
         private void SetIsEnabled(bool b)
         {
             isEnabled = b;
-            if (stockActive)
+            if (stockActive && this.stockButton != null)
             {
-                if (this.stockButton == null)
-                    return;
                 if (b)
                     this.stockButton.Enable();
                 else
                     this.stockButton.Disable();
             }
-            if (ToolbarManager.ToolbarAvailable && blizzyActive)
+            if (ToolbarManager.ToolbarAvailable && blizzyActive && this.blizzyButton != null)
             {
-                if (blizzyButton == null)
-                    return;
                 this.blizzyButton.Enabled = b;
             }
         }
@@ -323,7 +319,7 @@ namespace ToolbarControl_NS
             if (lastSmall != small)
             {
                 lastSmall = small;
-                if (ToolbarManager.ToolbarAvailable && blizzyActive)
+                if (ToolbarManager.ToolbarAvailable && blizzyActive && blizzyButton != null)
                 {
                     blizzyButton.TexturePath = small;
                     try { blizzyButton.BigTexturePath = large; }
@@ -347,7 +343,8 @@ namespace ToolbarControl_NS
         {
             get
             {
-                return stockButton.IsHovering || blizzyButton.IsHovering;
+                return (stockButton != null && stockButton.IsHovering) ||
+                    (blizzyButton != null && blizzyButton.IsHovering);
             }
         }
 
@@ -359,7 +356,12 @@ namespace ToolbarControl_NS
                 {
                     Camera _camera = UIMainCamera.Camera;
                     Vector3 _pos = _camera.WorldToScreenPoint(stockButton.GetAnchorUL());
-                    return new Rect(_pos.x, Screen.height - _pos.y, 41, 41);
+                    Vector3 _posUR = _camera.WorldToScreenPoint(stockButton.GetAnchorUR());
+                    // The size follows the UI scale; stock buttons are square
+                    float size = Mathf.Abs(_posUR.x - _pos.x);
+                    if (size < 1f)
+                        size = 41f * GameSettings.UI_SCALE;
+                    return new Rect(_pos.x, Screen.height - _pos.y, size, size);
                 }
                 return null;
             }
@@ -437,9 +439,12 @@ namespace ToolbarControl_NS
         {
             if (this.stockButton != null)
             {
-                if (mutuallyExclusive)
-                    ApplicationLauncher.Instance.DisableMutuallyExclusive(stockButton);
-                ApplicationLauncher.Instance.RemoveModApplication(this.stockButton);
+                if (ApplicationLauncher.Instance != null)
+                {
+                    if (mutuallyExclusive)
+                        ApplicationLauncher.Instance.DisableMutuallyExclusive(stockButton);
+                    ApplicationLauncher.Instance.RemoveModApplication(this.stockButton);
+                }
                 GameEvents.onGUIApplicationLauncherReady.Remove(OnGUIAppLauncherReady);
                 GameEvents.onGUIApplicationLauncherDestroyed.Remove(OnGUIAppLauncherDestroyed);
 
@@ -537,19 +542,20 @@ namespace ToolbarControl_NS
         bool destroyed = false;
         public void OnDestroy()
         {
-            tcList.Remove(this);
+            if (destroyed)
+                return;
             destroyed = true;
 
-            if (stockActive)
-            {
-                RemoveStockButton();
+            if (tcList != null)
+                tcList.Remove(this);
 
-            }
+            RemoveStockButton();
+            RemoveBlizzyButton();
 
-            if (ToolbarManager.ToolbarAvailable && blizzyActive)
-            {
-                RemoveBlizzyButton();
-            }
+            // The handlers are added before the launcher is ready, so they can
+            // still be subscribed when no stock button was ever created
+            GameEvents.onGUIApplicationLauncherReady.Remove(OnGUIAppLauncherReady);
+            GameEvents.onGUIApplicationLauncherDestroyed.Remove(OnGUIAppLauncherDestroyed);
         }
 
         private void UpdateToolbarIcon(bool firstTime = false)
@@ -994,7 +1000,7 @@ namespace ToolbarControl_NS
                 return false;
             foreach (var b in tcList)
             {
-                if (b.stockActive)
+                if (b.blizzyActive)
                 {
                     if (b.blizzyButton == blizzyButton)
                     {
@@ -1086,9 +1092,14 @@ namespace ToolbarControl_NS
             //else
             if (ToolbarManager.ToolbarAvailable && blizzyActive)
             {
-                blizzyButton.TexturePath = BlizzyToolbarIconInactive;
-                try { blizzyButton.BigTexturePath = StockToolbarIconInactive; }
-                catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
+                if (blizzyButton != null)
+                {
+                    blizzyButton.TexturePath = BlizzyToolbarIconInactive;
+                    try { blizzyButton.BigTexturePath = StockToolbarIconInactive; }
+                    catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
+                }
+                else
+                    Log.Error("SetFalse called before blizzyButton is initialized");
                 if (onFalse != null && makeCall)
                     onFalse();
             }
