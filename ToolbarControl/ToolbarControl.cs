@@ -620,6 +620,7 @@ namespace ToolbarControl_NS
         {
 
             Boolean blnReturn = false;
+            bool createdHere = tex == null;
             if (tex == null)
             {
                 tex = new Texture2D(16, 16, TextureFormat.ARGB32, false);
@@ -651,27 +652,31 @@ namespace ToolbarControl_NS
                             Log.Info("LoadImageFromFile, dds");
                             byte[] bytes = System.IO.File.ReadAllBytes(path);
 
-
-                            System.IO.BinaryReader binaryReader = new System.IO.BinaryReader(new System.IO.MemoryStream(bytes));
-                            uint num = binaryReader.ReadUInt32();
-
-                            if (num != DDSValues.uintMagic)
-                            {
-                                UnityEngine.Debug.LogError("DDS: File is not a DDS format file!");
-                                return false;
-                            }
-                            DDSHeader ddSHeader = new DDSHeader(binaryReader);
-
                             TextureFormat tf = TextureFormat.Alpha8;
-                            if (ddSHeader.ddspf.dwFourCC == DDSValues.uintDXT1)
-                                tf = TextureFormat.DXT1;
-                            if (ddSHeader.ddspf.dwFourCC == DDSValues.uintDXT5)
-                                tf = TextureFormat.DXT5;
+                            using (System.IO.BinaryReader binaryReader = new System.IO.BinaryReader(new System.IO.MemoryStream(bytes)))
+                            {
+                                uint num = binaryReader.ReadUInt32();
+
+                                if (num != DDSValues.uintMagic)
+                                {
+                                    UnityEngine.Debug.LogError("DDS: File is not a DDS format file!");
+                                    return false;
+                                }
+                                DDSHeader ddSHeader = new DDSHeader(binaryReader);
+
+                                if (ddSHeader.ddspf.dwFourCC == DDSValues.uintDXT1)
+                                    tf = TextureFormat.DXT1;
+                                if (ddSHeader.ddspf.dwFourCC == DDSValues.uintDXT5)
+                                    tf = TextureFormat.DXT5;
+                            }
                             if (tf == TextureFormat.Alpha8)
                                 return false;
 
-
+                            // The DDS loader creates its own texture: free the placeholder if it was ours
+                            Texture2D placeholder = tex;
                             tex = LoadTextureDXT(bytes, tf);
+                            if (createdHere && placeholder != null)
+                                UnityEngine.Object.Destroy(placeholder);
                         }
                         else
                         {
@@ -721,22 +726,40 @@ namespace ToolbarControl_NS
             return (texture);
         }
 
+        // Textures loaded from file, by path. Icons are updated on every click, so without
+        // this cache every update read the file again and created a Texture2D that was never freed.
+        static Dictionary<string, Texture2D> textureCache = new Dictionary<string, Texture2D>();
+
         Texture2D GetTexture(string path, bool b)
         {
             //Log.Debug(ConfigInfo.debugMode, "GetTexture, path: " + KSPUtil.ApplicationRootPath + "GameData/" + path);
 
-            Texture2D tex = new Texture2D(16, 16, TextureFormat.ARGB32, false);
+            if (string.IsNullOrEmpty(path))
+                return null;
+
+            Texture2D tex;
+            // A cached texture that was destroyed compares equal to null in Unity: load it again
+            if (textureCache.TryGetValue(path, out tex) && tex != null)
+                return tex;
 
             // Since most mods have their button textures in files, try loading from the file first
-
+            tex = null;
             if (LoadImageFromFile(ref tex, KSPUtil.ApplicationRootPath + "GameData/" + path))
-                return tex;
-            if (GameDatabase.Instance.ExistsTexture(path))
             {
-                tex = GameDatabase.Instance.GetTexture(path, false);
+                // Keep it when Unity unloads unused assets on a scene change,
+                // otherwise every scene loads the icon from disk again
+                tex.hideFlags |= HideFlags.DontUnloadUnusedAsset;
+                textureCache[path] = tex;
                 return tex;
             }
+            if (tex != null)
+                Destroy(tex);
 
+            if (GameDatabase.Instance.ExistsTexture(path))
+            {
+                // GameDatabase keeps its own textures, no need to cache them here
+                return GameDatabase.Instance.GetTexture(path, false);
+            }
 
             Log.Error("Cannot find texture to load:" + path);
 
