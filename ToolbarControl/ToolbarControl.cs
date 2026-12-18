@@ -288,12 +288,9 @@ namespace ToolbarControl_NS
             this.BlizzyToolbarIconInactive = smallToolbarIconInactive;
             this.StockToolbarIconActive = largeToolbarIconActive;
             this.StockToolbarIconInactive = largeToolbarIconInactive;
-            try
-            {
-                if (HighLogic.CurrentGame.Parameters.CustomParams<TC>().showStockTooltips)
-                    this.ToolTip = toolTip;
-            }
-            catch { }
+            // Always keep the tooltip; whether it is shown is decided when it is drawn,
+            // because there is no current game (and so no setting) in the main menu
+            this.ToolTip = toolTip;
 
             StartAfterInit();
             if (registeredMods.ContainsKey(nameSpace))
@@ -479,17 +476,19 @@ namespace ToolbarControl_NS
             {
                 Log.Debug(ConfigInfo.debugMode, "Adding blizzyButton, nameSpace: " + nameSpace + ", toolbarId: " + toolbarId + ", ToolTip: " + ToolTip);
                 this.blizzyButton = ToolbarManager.Instance.add(nameSpace, toolbarId);
-                this.blizzyButton.ToolTip = ToolTip;
+                this.blizzyButton.ToolTip = ShowTooltips ? ToolTip : null;
                 this.blizzyButton.OnClick += this.button_Click;
 
+                // The Blizzy toolbar draws its own tooltip, so only pass the hover on to the mod.
+                // Using doOnHover here also drew the stock tooltip when both toolbars are used.
                 this.blizzyButton.OnMouseLeave += (e) =>
                 {
-                    doOnHoverOut();
+                    if (this.onHoverOut != null) onHoverOut();
                 };
 
                 this.blizzyButton.OnMouseEnter += (e) =>
                 {
-                    doOnHover();
+                    if (this.onHover != null) onHover();
                 };
 
                 this.blizzyButton.Visibility = new TC_GameScenesVisibility(visibleInScenes);
@@ -782,10 +781,10 @@ namespace ToolbarControl_NS
                 if (this.onTrue != null) tcOnTrue = doOnTrue;
                 Callback tcOnFalse = null;
                 if (this.onFalse != null) tcOnFalse = doOnFalse;
-                Callback tcOnHover = null;
-                if (this.onHover != null) tcOnHover = doOnHover;
-                Callback tcOnHoverOut = null;
-                if (this.onHoverOut != null) tcOnHoverOut = doOnHoverOut;
+                // Hover is always needed: ToolbarControl draws the stock tooltip itself,
+                // also for mods that did not pass a hover callback
+                Callback tcOnHover = doOnHover;
+                Callback tcOnHoverOut = doOnHoverOut;
                 Callback tcOnEnable = null;
                 if (this.onEnable != null) tcOnEnable = doOnEnable;
                 Callback tcOnDisable = null;
@@ -834,6 +833,7 @@ namespace ToolbarControl_NS
                 SetButtonInactive();
         }
 
+        // Hover on the stock button
         private void doOnHover()
         {
             if (stockActive)
@@ -912,21 +912,35 @@ namespace ToolbarControl_NS
         float tooltipX, tooltipY;
         Rect tooltipRect;
 
+        /// <summary>
+        /// The "show tooltips" setting; true when there is no game loaded yet (main menu)
+        /// </summary>
+        static bool ShowTooltips
+        {
+            get
+            {
+                if (HighLogic.CurrentGame == null)
+                    return true;
+                return HighLogic.CurrentGame.Parameters.CustomParams<TC>().showStockTooltips;
+            }
+        }
+
         void OnGUI()
         {
+            if (HighLogic.CurrentGame == null)
+                return;
             if (HighLogic.LoadedScene == GameScenes.SPACECENTER ||
                 HighLogic.LoadedScene == GameScenes.EDITOR ||
                 HighLogic.LoadedScene == GameScenes.FLIGHT ||
                 HighLogic.LoadedScene == GameScenes.TRACKSTATION)
             {
-                if (!HighLogic.CurrentGame.Parameters.CustomParams<TC>().showStockTooltips)
+                if (!ShowTooltips)
                     return;
                 if (drawTooltip && ToolTip != null && ToolTip.Trim().Length > 0)
                 {
                     if (Time.fixedTime - starttimeToolTipShown > HighLogic.CurrentGame.Parameters.CustomParams<TC>().hoverTimeout)
                         return;
 
-                    Rect brect = new Rect(Input.mousePosition.x, Input.mousePosition.y, 38, 38);
                     SetupTooltip();
                     GUI.Window(12342, tooltipRect, TooltipWindow, "");
                 }
