@@ -139,25 +139,41 @@ namespace ToolbarControl_NS
             }
         }
 
+        /// <summary>
+        /// Applies the saved toolbar choice of the namespace to every button registered in it
+        /// </summary>
+        /// <param name="NameSpace"></param>
         public void UseButtons(string NameSpace)
         {
+            Mod mod;
+            if (!registeredMods.TryGetValue(NameSpace, out mod))
+            {
+                Log.Error("UseButtons, unknown namespace: " + NameSpace);
+                return;
+            }
+            // Copy, a control could be destroyed while the buttons are changed
+            foreach (var tc in mod.modToolbarControls.ToArray())
+                if (tc != null && !tc.destroyed)
+                    tc.ApplyButtons(mod);
+        }
 
-            bool s = registeredMods[NameSpace].modToolbarControl.stockActive;
-            bool b = registeredMods[NameSpace].modToolbarControl.blizzyActive;
+        private void ApplyButtons(Mod mod)
+        {
+            bool s = stockActive;
+            bool b = blizzyActive;
 
-            registeredMods[NameSpace].modToolbarControl.stockActive = registeredMods[NameSpace].useStock;
-            registeredMods[NameSpace].modToolbarControl.blizzyActive = true;
+            stockActive = mod.useStock;
+            blizzyActive = true;
 
+            if (stockActive != s)
+                SetStockSettings();
 
-            if (registeredMods[NameSpace].modToolbarControl.stockActive != s)
-                registeredMods[NameSpace].modToolbarControl.SetStockSettings();
+            blizzyActive = mod.useBlizzy;
 
-            registeredMods[NameSpace].modToolbarControl.blizzyActive = registeredMods[NameSpace].useBlizzy;
+            if (blizzyActive != b)
+                SetBlizzySettings();
 
-            if (registeredMods[NameSpace].modToolbarControl.blizzyActive != b)
-                registeredMods[NameSpace].modToolbarControl.SetBlizzySettings();
-
-            registeredMods[NameSpace].modToolbarControl.UpdateToolbarIcon();
+            UpdateToolbarIcon();
         }
 
         /// <summary>
@@ -295,7 +311,8 @@ namespace ToolbarControl_NS
             StartAfterInit();
             if (registeredMods.ContainsKey(nameSpace))
             {
-                registeredMods[nameSpace].modToolbarControl = this;
+                if (!registeredMods[nameSpace].modToolbarControls.Contains(this))
+                    registeredMods[nameSpace].modToolbarControls.Add(this);
                 UseButtons(nameSpace);
             }
             else
@@ -547,6 +564,10 @@ namespace ToolbarControl_NS
 
             if (tcList != null)
                 tcList.Remove(this);
+
+            Mod mod;
+            if (registeredMods.TryGetValue(nameSpace, out mod))
+                mod.modToolbarControls.Remove(this);
 
             RemoveStockButton();
             RemoveBlizzyButton();

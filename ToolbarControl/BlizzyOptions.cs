@@ -24,6 +24,8 @@ namespace ToolbarControl_NS
         void Start()
         {
             startupCompleted = true;
+            // Registrations during startup were not written one by one; write them now
+            ToolbarControl.SaveDeferredData();
 #if false
             if (ToolbarControl.registeredMods.Count == 1)
                 Destroy(this);
@@ -196,10 +198,11 @@ namespace ToolbarControl_NS
                 if (doUseButtons)
                 {
                     ToolbarControl.SaveData();
-                    if (ToolbarControl.registeredMods[mod.modId].modToolbarControl != null)
-                        ToolbarControl.registeredMods[mod.modId].modToolbarControl.UseButtons(mod.modId);
+                    var controls = ToolbarControl.registeredMods[mod.modId].modToolbarControls;
+                    if (controls.Count > 0)
+                        controls[0].UseButtons(mod.modId);
                     else
-                        Log.Debug(ConfigInfo.debugMode, "mod.Key: " + mod.modId + " modToolbarControl is null");
+                        Log.Debug(ConfigInfo.debugMode, "mod.Key: " + mod.modId + " has no ToolbarControl in this scene");
                 }
                 GUI.enabled = true;
                 GUILayout.Label(" " + mod.displayName);

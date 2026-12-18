@@ -16,7 +16,8 @@ namespace ToolbarControl_NS
             public bool useBlizzy;
             public bool useStock;
             public bool noneAllowed = true;
-            public ToolbarControl modToolbarControl;
+            // Every live ToolbarControl in this namespace; a mod may have more than one button
+            public List<ToolbarControl> modToolbarControls = new List<ToolbarControl>();
             public bool registered = false;
 
             public Mod(string ModId, string DisplayName, bool UseBlizzy, bool UseStock, bool NoneAllowed = true)
@@ -30,12 +31,8 @@ namespace ToolbarControl_NS
             }
         }
 
-        //internal static SortedDictionary<string, Mod> registeredMods = new SortedDictionary<string, Mod>();
-
         internal static Dictionary<string, Mod> registeredMods = new Dictionary<string, Mod>();
         internal static List<Mod> sortedModList = new List<Mod>();
-
-        //internal static List<Mod> registeredMods = new List<Mod>();
 
         static string ConfigFile;
         const string TOOLBARCONTROL = "ToolbarControl";
@@ -43,6 +40,7 @@ namespace ToolbarControl_NS
         const string DATA = "DATA";
 
         static bool initted = false;
+        static bool saveNeeded = false;
 
         private void Awake()
         {
@@ -59,6 +57,7 @@ namespace ToolbarControl_NS
             if (ConfigFile == null)
                 SetConfigFilePath();
 
+            saveNeeded = false;
             ConfigNode node = new ConfigNode(TOOLBARCONTROL);
             ConfigNode data = new ConfigNode(TOOLBARCONTROLDATA);
             data.AddValue("showWindowAtStartup", IntroWindowClass.showIntroAtStartup);
@@ -76,6 +75,24 @@ namespace ToolbarControl_NS
             node.Save(ConfigFile);
         }
 
+        /// <summary>
+        /// While the game is starting, every mod registers itself. Write the file once,
+        /// when startup is complete, instead of once per mod.
+        /// </summary>
+        static void SaveOrDefer()
+        {
+            if (BlizzyOptions.startupCompleted)
+                SaveData();
+            else
+                saveNeeded = true;
+        }
+
+        internal static void SaveDeferredData()
+        {
+            if (saveNeeded)
+                SaveData();
+        }
+
         static bool ToBool(string aText)
         {
             if (aText == null)
@@ -87,49 +104,54 @@ namespace ToolbarControl_NS
         {
             if (initted)
                 return;
+            // Set before anything else: also when there is no file yet. Otherwise the next call,
+            // after the first SaveData created the file, reloads it and replaces the Mod objects
+            // that sortedModList and the buttons already refer to.
+            initted = true;
 
             if (ConfigFile == null)
                 SetConfigFilePath();
 
-            if (File.Exists(ConfigFile))
+            if (!File.Exists(ConfigFile))
+                return;
+
+            ConfigNode tempNode = ConfigNode.Load(ConfigFile);
+            ConfigNode data = tempNode != null ? tempNode.GetNode(TOOLBARCONTROLDATA) : null;
+            if (data == null)
             {
-                ConfigNode tempNode = ConfigNode.Load(ConfigFile);
-                ConfigNode data = tempNode.GetNode(TOOLBARCONTROLDATA);
-                initted = true;
+                Log.Error("Config file is empty or damaged, using defaults: " + ConfigFile);
+                return;
+            }
 
-                registeredMods.Clear();
-                if (data.HasValue("showWindowAtStartup"))
+            registeredMods.Clear();
+            if (data.HasValue("showWindowAtStartup"))
+            {
+                IntroWindowClass.showIntroAtStartup = ToBool(data.GetValue("showWindowAtStartup"));
+            }
+
+            foreach (var node in data.GetNodes())
+            {
+                if (node.HasValue("name") && node.HasValue("useBlizzy"))
                 {
-                    IntroWindowClass.showIntroAtStartup = ToBool(data.GetValue("showWindowAtStartup"));
-                }
+                    string modName = node.GetValue("name");
+                    if (string.IsNullOrEmpty(modName) || registeredMods.ContainsKey(modName))
+                        continue;
 
-                foreach (var node in data.GetNodes())
-                {
-                    if (node.HasValue("name") && node.HasValue("useBlizzy"))
-                    {
-                        string modName = node.GetValue("name");
-                        string displayName = modName;
-                        try
-                        {
-                            displayName = node.GetValue("displayName");
-                            if (displayName == "")
-                                displayName = modName;
-                        }
-                        catch { }
-                        bool useBlizzy = ToBool(node.GetValue("useBlizzy"));
-                        bool useStock = true;
-                        if (node.HasValue("useStock"))
-                            useStock = ToBool(node.GetValue("useStock"));
+                    string displayName = node.GetValue("displayName");
+                    if (string.IsNullOrEmpty(displayName))
+                        displayName = modName;
 
-                        bool noneAllowed = true;
-                        if (node.HasValue("noneAllowed"))
-                            noneAllowed = ToBool(node.GetValue("noneAllowed"));
+                    bool useBlizzy = ToBool(node.GetValue("useBlizzy"));
+                    bool useStock = true;
+                    if (node.HasValue("useStock"))
+                        useStock = ToBool(node.GetValue("useStock"));
 
-                        Mod mod = new Mod(modName, displayName, useBlizzy, useStock, noneAllowed);
-                        registeredMods.Add(modName, mod);
-                        // sortedModList.Add(mod);
-                    }
-                    //sortedModList.Sort((x, y) => x.displayName.CompareTo(y.displayName));
+                    bool noneAllowed = true;
+                    if (node.HasValue("noneAllowed"))
+                        noneAllowed = ToBool(node.GetValue("noneAllowed"));
+
+                    Mod mod = new Mod(modName, displayName, useBlizzy, useStock, noneAllowed);
+                    registeredMods.Add(modName, mod);
                 }
             }
         }
@@ -140,45 +162,49 @@ namespace ToolbarControl_NS
             {
                 Log.Error("WARNING: RegisterMod, LoadedScene: " + HighLogic.LoadedScene + ", called too late for: " + NameSpace + ", " + DisplayName + ", button may not be registered properly");
             }
-            LoadData();
-            Mod mod = null;
-            //Log.Info("RegisterMod, NameSpace: " + NameSpace + ", DisplayName: " + DisplayName);
-            if (registeredMods.ContainsKey(NameSpace))
+            if (string.IsNullOrEmpty(NameSpace))
             {
-                //Log.Info("RegisterMod, found, NameSpace: " + NameSpace + ", DisplayName: " + DisplayName);
-                if (DisplayName != "")
-                    registeredMods[NameSpace].displayName = DisplayName;
+                Log.Error("RegisterMod called without a namespace");
+                return false;
+            }
+            if (DisplayName == null)
+                DisplayName = "";
 
-                registeredMods[NameSpace].noneAllowed = NoneAllowed;
-                registeredMods[NameSpace].registered = true;
-                mod = registeredMods[NameSpace];
-                SaveData();
+            LoadData();
 
+            Mod mod;
+            if (registeredMods.TryGetValue(NameSpace, out mod))
+            {
+                bool changed = false;
+                if (DisplayName != "" && mod.displayName != DisplayName)
+                {
+                    mod.displayName = DisplayName;
+                    changed = true;
+                }
+                if (mod.noneAllowed != NoneAllowed)
+                {
+                    mod.noneAllowed = NoneAllowed;
+                    changed = true;
+                }
+                if (changed)
+                    SaveOrDefer();
             }
             else
-                try
-                {
-                    if (DisplayName == "")
-                        DisplayName = NameSpace;
-                    //Log.Info("RegisterMod, NameSpace: " + NameSpace + ", DisplayName: " + DisplayName);
-                    mod = new Mod(NameSpace, DisplayName, useBlizzy, useStock, NoneAllowed);
-                    registeredMods.Add(NameSpace, mod);
-
-                    SaveData();
-
-                }
-                catch { return false; }
-            if (mod != null)
             {
-                sortedModList.Add(mod);
-
-                sortedModList.Sort((x, y) => x.displayName.CompareTo(y.displayName));
-
-                return true;
+                if (DisplayName == "")
+                    DisplayName = NameSpace;
+                mod = new Mod(NameSpace, DisplayName, useBlizzy, useStock, NoneAllowed);
+                registeredMods.Add(NameSpace, mod);
+                SaveOrDefer();
             }
-            // Should never get here
-            Log.Error("Impossible Error");
-            return false;
+            mod.registered = true;
+
+            // A mod can register more than once (for example from an addon that starts in every scene)
+            if (!sortedModList.Contains(mod))
+                sortedModList.Add(mod);
+            sortedModList.Sort((x, y) => string.Compare(x.displayName, y.displayName));
+
+            return true;
         }
 
 
@@ -186,45 +212,58 @@ namespace ToolbarControl_NS
         {
             LoadData();
 
-            if (useBlizzy == null)
+            Mod mod;
+            if (NameSpace == null || !registeredMods.TryGetValue(NameSpace, out mod))
             {
-
-                if (registeredMods.ContainsKey(NameSpace))
-                {
-                    return registeredMods[NameSpace].useBlizzy;
-                }
-                else return false;
+                if (useBlizzy != null)
+                    Log.Error("BlizzyActive, namespace is not registered: " + NameSpace);
+                return false;
             }
+            if (useBlizzy == null)
+                return mod.useBlizzy;
 
-            registeredMods[NameSpace].useBlizzy = (bool)useBlizzy;
-            SaveData();
-            return (bool)useBlizzy;
+            mod.useBlizzy = useBlizzy.Value;
+            SaveOrDefer();
+            return useBlizzy.Value;
         }
 
         public static bool StockActive(string NameSpace, bool? useStock = null)
         {
             LoadData();
-            if (useStock == null)
-            {
-                if (registeredMods.ContainsKey(NameSpace))
-                {
-                    return registeredMods[NameSpace].useStock;
-                }
-                else return false;
-            }
 
-            registeredMods[NameSpace].useStock = (bool)useStock;
-            SaveData();
-            return (bool)useStock;
+            Mod mod;
+            if (NameSpace == null || !registeredMods.TryGetValue(NameSpace, out mod))
+            {
+                if (useStock != null)
+                    Log.Error("StockActive, namespace is not registered: " + NameSpace);
+                return false;
+            }
+            if (useStock == null)
+                return mod.useStock;
+
+            mod.useStock = useStock.Value;
+            SaveOrDefer();
+            return useStock.Value;
         }
 
+        /// <summary>
+        /// Sets which toolbars the namespace uses. A null value leaves that toolbar unchanged.
+        /// </summary>
         public static void ButtonsActive(string NameSpace, bool? useStock, bool? useBlizzy)
         {
             LoadData();
 
-            registeredMods[NameSpace].useStock = (bool)useStock;
-            registeredMods[NameSpace].useBlizzy = (bool)useBlizzy;
-            SaveData();
+            Mod mod;
+            if (NameSpace == null || !registeredMods.TryGetValue(NameSpace, out mod))
+            {
+                Log.Error("ButtonsActive, namespace is not registered: " + NameSpace);
+                return;
+            }
+            if (useStock != null)
+                mod.useStock = useStock.Value;
+            if (useBlizzy != null)
+                mod.useBlizzy = useBlizzy.Value;
+            SaveOrDefer();
         }
     }
 }
