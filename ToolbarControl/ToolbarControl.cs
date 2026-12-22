@@ -162,16 +162,22 @@ namespace ToolbarControl_NS
             bool s = stockActive;
             bool b = blizzyActive;
 
-            stockActive = mod.useStock;
-            blizzyActive = true;
+            bool hadStockButton = stockButton != null;
+
+            // Without the Blizzy toolbar, a button that should be on it is put on the stock toolbar.
+            // A button that is on neither toolbar is hidden.
+            stockActive = mod.useStock || (mod.useBlizzy && !ToolbarManager.ToolbarAvailable);
+            blizzyActive = mod.useBlizzy && ToolbarManager.ToolbarAvailable;
 
             if (stockActive != s)
                 SetStockSettings();
 
-            blizzyActive = mod.useBlizzy;
-
             if (blizzyActive != b)
                 SetBlizzySettings();
+
+            // A new stock button starts as false; make it match when the mod is still active
+            if (buttonActive && !hadStockButton && stockButton != null)
+                stockButton.SetTrue(false);
 
             UpdateToolbarIcon();
         }
@@ -330,27 +336,35 @@ namespace ToolbarControl_NS
                 UpdateToolbarIcon();
                 return;
             }
-            if (lastSmall != small)
-            {
-                lastSmall = small;
-                if (ToolbarManager.ToolbarAvailable && blizzyActive && blizzyButton != null)
-                {
-                    blizzyButton.TexturePath = small;
-                    try { blizzyButton.BigTexturePath = large; }
-                    catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
-                }
-            }
-            if (stockActive)
-            {
-                if (lastLarge != large)
-                {
-                    lastLarge = large;
+            bool smallChanged = lastSmall != small;
+            bool largeChanged = lastLarge != large;
 
-                    Texture2D tex = GetTexture(lastLarge, false);
-                    if (tex != null && stockButton != null)
-                        stockButton.SetTexture((Texture)tex);
-                }
+            // Remember both, whichever toolbar is used: UpdateToolbarIcon also uses
+            // the large texture for the Blizzy button
+            lastSmall = small;
+            lastLarge = large;
+
+            if ((smallChanged || largeChanged) && ToolbarManager.ToolbarAvailable && blizzyActive && blizzyButton != null)
+            {
+                blizzyButton.TexturePath = small;
+                try { blizzyButton.BigTexturePath = BigPathOrNull(large); }
+                catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
             }
+            if (largeChanged && stockActive)
+            {
+                Texture2D tex = GetTexture(lastLarge, false);
+                if (tex != null && stockButton != null)
+                    stockButton.SetTexture((Texture)tex);
+            }
+        }
+
+        /// <summary>
+        /// The Blizzy toolbar uses the small texture when the large path is null,
+        /// but tries to load an empty path and then shows a broken texture
+        /// </summary>
+        private static string BigPathOrNull(string path)
+        {
+            return string.IsNullOrEmpty(path) ? null : path;
         }
 
         public bool IsHovering
@@ -444,7 +458,11 @@ namespace ToolbarControl_NS
             }
             else
             {
-                ToggleButtonActive();
+                // No stock button to do this for us. Don't toggle: that would
+                // activate a button that is already false
+                doSetTrue = false;
+                if (buttonActive)
+                    SetButtonInactive();
             }
             UpdateToolbarIcon();
         }
@@ -480,8 +498,12 @@ namespace ToolbarControl_NS
         {
             if (!ToolbarManager.ToolbarAvailable)
             {
-                this.stockActive = true;
-                SetStockSettings();
+                // Fall back to the stock toolbar, unless the button is hidden
+                if (this.blizzyActive)
+                {
+                    this.stockActive = true;
+                    SetStockSettings();
+                }
                 return;
             }
             if (!this.stockActive)
@@ -539,9 +561,12 @@ namespace ToolbarControl_NS
                 GameEvents.onGUIApplicationLauncherDestroyed.Add(this.OnGUIAppLauncherDestroyed);
                 this.OnGUIAppLauncherReady();
             }
-            if (!this.stockActive && ToolbarManager.ToolbarAvailable)
+            if (!this.stockActive)
             {
                 this.RemoveStockButton();
+                // Also when the launcher was not ready yet, or the button would still be added later
+                GameEvents.onGUIApplicationLauncherReady.Remove(this.OnGUIAppLauncherReady);
+                GameEvents.onGUIApplicationLauncherDestroyed.Remove(this.OnGUIAppLauncherDestroyed);
             }
             this.UpdateToolbarIcon(true);
         }
@@ -587,7 +612,7 @@ namespace ToolbarControl_NS
                 if (this.lastSmall != "")
                 {
                     this.blizzyButton.TexturePath = lastSmall;
-                    try { this.blizzyButton.BigTexturePath = lastLarge; }
+                    try { this.blizzyButton.BigTexturePath = BigPathOrNull(lastLarge); }
                     catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
                 }
                 else
@@ -1087,7 +1112,12 @@ namespace ToolbarControl_NS
                 doSetTrueValue = makeCall;
             }
             if (stockButton == null && blizzyButton == null)
+            {
+                // Hidden button: only remember the state, for when it is shown again
+                if (!stockActive && !blizzyActive)
+                    buttonActive = true;
                 return;
+            }
             doSetTrue = false;
 
             if (stockActive)
@@ -1139,7 +1169,12 @@ namespace ToolbarControl_NS
                 doSetFalseValue = makeCall;
             }
             if (stockButton == null && blizzyButton == null)
+            {
+                // Hidden button: only remember the state, for when it is shown again
+                if (!stockActive && !blizzyActive)
+                    buttonActive = false;
                 return;
+            }
             doSetFalse = false;
 
             if (stockButton != null && stockActive)
