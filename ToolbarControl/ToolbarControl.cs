@@ -139,25 +139,47 @@ namespace ToolbarControl_NS
             }
         }
 
+        /// <summary>
+        /// Applies the saved toolbar choice of the namespace to every button registered in it
+        /// </summary>
+        /// <param name="NameSpace"></param>
         public void UseButtons(string NameSpace)
         {
+            Mod mod;
+            if (!registeredMods.TryGetValue(NameSpace, out mod))
+            {
+                Log.Error("UseButtons, unknown namespace: " + NameSpace);
+                return;
+            }
+            // Copy, a control could be destroyed while the buttons are changed
+            foreach (var tc in mod.modToolbarControls.ToArray())
+                if (tc != null && !tc.destroyed)
+                    tc.ApplyButtons(mod);
+        }
 
-            bool s = registeredMods[NameSpace].modToolbarControl.stockActive;
-            bool b = registeredMods[NameSpace].modToolbarControl.blizzyActive;
+        private void ApplyButtons(Mod mod)
+        {
+            bool s = stockActive;
+            bool b = blizzyActive;
 
-            registeredMods[NameSpace].modToolbarControl.stockActive = registeredMods[NameSpace].useStock;
-            registeredMods[NameSpace].modToolbarControl.blizzyActive = true;
+            bool hadStockButton = stockButton != null;
 
+            // Without the Blizzy toolbar, a button that should be on it is put on the stock toolbar.
+            // A button that is on neither toolbar is hidden.
+            stockActive = mod.useStock || (mod.useBlizzy && !ToolbarManager.ToolbarAvailable);
+            blizzyActive = mod.useBlizzy && ToolbarManager.ToolbarAvailable;
 
-            if (registeredMods[NameSpace].modToolbarControl.stockActive != s)
-                registeredMods[NameSpace].modToolbarControl.SetStockSettings();
+            if (stockActive != s)
+                SetStockSettings();
 
-            registeredMods[NameSpace].modToolbarControl.blizzyActive = registeredMods[NameSpace].useBlizzy;
+            if (blizzyActive != b)
+                SetBlizzySettings();
 
-            if (registeredMods[NameSpace].modToolbarControl.blizzyActive != b)
-                registeredMods[NameSpace].modToolbarControl.SetBlizzySettings();
+            // A new stock button starts as false; make it match when the mod is still active
+            if (buttonActive && !hadStockButton && stockButton != null)
+                stockButton.SetTrue(false);
 
-            registeredMods[NameSpace].modToolbarControl.UpdateToolbarIcon();
+            UpdateToolbarIcon();
         }
 
         /// <summary>
@@ -174,19 +196,15 @@ namespace ToolbarControl_NS
         private void SetIsEnabled(bool b)
         {
             isEnabled = b;
-            if (stockActive)
+            if (stockActive && this.stockButton != null)
             {
-                if (this.stockButton == null)
-                    return;
                 if (b)
                     this.stockButton.Enable();
                 else
                     this.stockButton.Disable();
             }
-            if (ToolbarManager.ToolbarAvailable && blizzyActive)
+            if (ToolbarManager.ToolbarAvailable && blizzyActive && this.blizzyButton != null)
             {
-                if (blizzyButton == null)
-                    return;
                 this.blizzyButton.Enabled = b;
             }
         }
@@ -292,17 +310,15 @@ namespace ToolbarControl_NS
             this.BlizzyToolbarIconInactive = smallToolbarIconInactive;
             this.StockToolbarIconActive = largeToolbarIconActive;
             this.StockToolbarIconInactive = largeToolbarIconInactive;
-            try
-            {
-                if (HighLogic.CurrentGame.Parameters.CustomParams<TC>().showStockTooltips)
-                    this.ToolTip = toolTip;
-            }
-            catch { }
+            // Always keep the tooltip; whether it is shown is decided when it is drawn,
+            // because there is no current game (and so no setting) in the main menu
+            this.ToolTip = toolTip;
 
             StartAfterInit();
             if (registeredMods.ContainsKey(nameSpace))
             {
-                registeredMods[nameSpace].modToolbarControl = this;
+                if (!registeredMods[nameSpace].modToolbarControls.Contains(this))
+                    registeredMods[nameSpace].modToolbarControls.Add(this);
                 UseButtons(nameSpace);
             }
             else
@@ -320,34 +336,43 @@ namespace ToolbarControl_NS
                 UpdateToolbarIcon();
                 return;
             }
-            if (lastSmall != small)
-            {
-                lastSmall = small;
-                if (ToolbarManager.ToolbarAvailable && blizzyActive)
-                {
-                    blizzyButton.TexturePath = small;
-                    try { blizzyButton.BigTexturePath = large; }
-                    catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
-                }
-            }
-            if (stockActive)
-            {
-                if (lastLarge != large)
-                {
-                    lastLarge = large;
+            bool smallChanged = lastSmall != small;
+            bool largeChanged = lastLarge != large;
 
-                    Texture2D tex = GetTexture(lastLarge, false);
-                    if (tex != null && stockButton != null)
-                        stockButton.SetTexture((Texture)tex);
-                }
+            // Remember both, whichever toolbar is used: UpdateToolbarIcon also uses
+            // the large texture for the Blizzy button
+            lastSmall = small;
+            lastLarge = large;
+
+            if ((smallChanged || largeChanged) && ToolbarManager.ToolbarAvailable && blizzyActive && blizzyButton != null)
+            {
+                blizzyButton.TexturePath = small;
+                try { blizzyButton.BigTexturePath = BigPathOrNull(large); }
+                catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
             }
+            if (largeChanged && stockActive)
+            {
+                Texture2D tex = GetTexture(lastLarge, false);
+                if (tex != null && stockButton != null)
+                    stockButton.SetTexture((Texture)tex);
+            }
+        }
+
+        /// <summary>
+        /// The Blizzy toolbar uses the small texture when the large path is null,
+        /// but tries to load an empty path and then shows a broken texture
+        /// </summary>
+        private static string BigPathOrNull(string path)
+        {
+            return string.IsNullOrEmpty(path) ? null : path;
         }
 
         public bool IsHovering
         {
             get
             {
-                return stockButton.IsHovering || blizzyButton.IsHovering;
+                return (stockButton != null && stockButton.IsHovering) ||
+                    (blizzyButton != null && blizzyButton.IsHovering);
             }
         }
 
@@ -359,7 +384,12 @@ namespace ToolbarControl_NS
                 {
                     Camera _camera = UIMainCamera.Camera;
                     Vector3 _pos = _camera.WorldToScreenPoint(stockButton.GetAnchorUL());
-                    return new Rect(_pos.x, Screen.height - _pos.y, 41, 41);
+                    Vector3 _posUR = _camera.WorldToScreenPoint(stockButton.GetAnchorUR());
+                    // The size follows the UI scale; stock buttons are square
+                    float size = Mathf.Abs(_posUR.x - _pos.x);
+                    if (size < 1f)
+                        size = 41f * GameSettings.UI_SCALE;
+                    return new Rect(_pos.x, Screen.height - _pos.y, size, size);
                 }
                 return null;
             }
@@ -428,7 +458,11 @@ namespace ToolbarControl_NS
             }
             else
             {
-                ToggleButtonActive();
+                // No stock button to do this for us. Don't toggle: that would
+                // activate a button that is already false
+                doSetTrue = false;
+                if (buttonActive)
+                    SetButtonInactive();
             }
             UpdateToolbarIcon();
         }
@@ -437,9 +471,12 @@ namespace ToolbarControl_NS
         {
             if (this.stockButton != null)
             {
-                if (mutuallyExclusive)
-                    ApplicationLauncher.Instance.DisableMutuallyExclusive(stockButton);
-                ApplicationLauncher.Instance.RemoveModApplication(this.stockButton);
+                if (ApplicationLauncher.Instance != null)
+                {
+                    if (mutuallyExclusive)
+                        ApplicationLauncher.Instance.DisableMutuallyExclusive(stockButton);
+                    ApplicationLauncher.Instance.RemoveModApplication(this.stockButton);
+                }
                 GameEvents.onGUIApplicationLauncherReady.Remove(OnGUIAppLauncherReady);
                 GameEvents.onGUIApplicationLauncherDestroyed.Remove(OnGUIAppLauncherDestroyed);
 
@@ -461,8 +498,12 @@ namespace ToolbarControl_NS
         {
             if (!ToolbarManager.ToolbarAvailable)
             {
-                this.stockActive = true;
-                SetStockSettings();
+                // Fall back to the stock toolbar, unless the button is hidden
+                if (this.blizzyActive)
+                {
+                    this.stockActive = true;
+                    SetStockSettings();
+                }
                 return;
             }
             if (!this.stockActive)
@@ -474,17 +515,19 @@ namespace ToolbarControl_NS
             {
                 Log.Debug(ConfigInfo.debugMode, "Adding blizzyButton, nameSpace: " + nameSpace + ", toolbarId: " + toolbarId + ", ToolTip: " + ToolTip);
                 this.blizzyButton = ToolbarManager.Instance.add(nameSpace, toolbarId);
-                this.blizzyButton.ToolTip = ToolTip;
+                this.blizzyButton.ToolTip = ShowTooltips ? ToolTip : null;
                 this.blizzyButton.OnClick += this.button_Click;
 
+                // The Blizzy toolbar draws its own tooltip, so only pass the hover on to the mod.
+                // Using doOnHover here also drew the stock tooltip when both toolbars are used.
                 this.blizzyButton.OnMouseLeave += (e) =>
                 {
-                    doOnHoverOut();
+                    if (this.onHoverOut != null) onHoverOut();
                 };
 
                 this.blizzyButton.OnMouseEnter += (e) =>
                 {
-                    doOnHover();
+                    if (this.onHover != null) onHover();
                 };
 
                 this.blizzyButton.Visibility = new TC_GameScenesVisibility(visibleInScenes);
@@ -518,9 +561,12 @@ namespace ToolbarControl_NS
                 GameEvents.onGUIApplicationLauncherDestroyed.Add(this.OnGUIAppLauncherDestroyed);
                 this.OnGUIAppLauncherReady();
             }
-            if (!this.stockActive && ToolbarManager.ToolbarAvailable)
+            if (!this.stockActive)
             {
                 this.RemoveStockButton();
+                // Also when the launcher was not ready yet, or the button would still be added later
+                GameEvents.onGUIApplicationLauncherReady.Remove(this.OnGUIAppLauncherReady);
+                GameEvents.onGUIApplicationLauncherDestroyed.Remove(this.OnGUIAppLauncherDestroyed);
             }
             this.UpdateToolbarIcon(true);
         }
@@ -537,19 +583,24 @@ namespace ToolbarControl_NS
         bool destroyed = false;
         public void OnDestroy()
         {
-            tcList.Remove(this);
+            if (destroyed)
+                return;
             destroyed = true;
 
-            if (stockActive)
-            {
-                RemoveStockButton();
+            if (tcList != null)
+                tcList.Remove(this);
 
-            }
+            Mod mod;
+            if (registeredMods.TryGetValue(nameSpace, out mod))
+                mod.modToolbarControls.Remove(this);
 
-            if (ToolbarManager.ToolbarAvailable && blizzyActive)
-            {
-                RemoveBlizzyButton();
-            }
+            RemoveStockButton();
+            RemoveBlizzyButton();
+
+            // The handlers are added before the launcher is ready, so they can
+            // still be subscribed when no stock button was ever created
+            GameEvents.onGUIApplicationLauncherReady.Remove(OnGUIAppLauncherReady);
+            GameEvents.onGUIApplicationLauncherDestroyed.Remove(OnGUIAppLauncherDestroyed);
         }
 
         private void UpdateToolbarIcon(bool firstTime = false)
@@ -561,7 +612,7 @@ namespace ToolbarControl_NS
                 if (this.lastSmall != "")
                 {
                     this.blizzyButton.TexturePath = lastSmall;
-                    try { this.blizzyButton.BigTexturePath = lastLarge; }
+                    try { this.blizzyButton.BigTexturePath = BigPathOrNull(lastLarge); }
                     catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
                 }
                 else
@@ -614,6 +665,7 @@ namespace ToolbarControl_NS
         {
 
             Boolean blnReturn = false;
+            bool createdHere = tex == null;
             if (tex == null)
             {
                 tex = new Texture2D(16, 16, TextureFormat.ARGB32, false);
@@ -645,27 +697,31 @@ namespace ToolbarControl_NS
                             Log.Info("LoadImageFromFile, dds");
                             byte[] bytes = System.IO.File.ReadAllBytes(path);
 
-
-                            System.IO.BinaryReader binaryReader = new System.IO.BinaryReader(new System.IO.MemoryStream(bytes));
-                            uint num = binaryReader.ReadUInt32();
-
-                            if (num != DDSValues.uintMagic)
-                            {
-                                UnityEngine.Debug.LogError("DDS: File is not a DDS format file!");
-                                return false;
-                            }
-                            DDSHeader ddSHeader = new DDSHeader(binaryReader);
-
                             TextureFormat tf = TextureFormat.Alpha8;
-                            if (ddSHeader.ddspf.dwFourCC == DDSValues.uintDXT1)
-                                tf = TextureFormat.DXT1;
-                            if (ddSHeader.ddspf.dwFourCC == DDSValues.uintDXT5)
-                                tf = TextureFormat.DXT5;
+                            using (System.IO.BinaryReader binaryReader = new System.IO.BinaryReader(new System.IO.MemoryStream(bytes)))
+                            {
+                                uint num = binaryReader.ReadUInt32();
+
+                                if (num != DDSValues.uintMagic)
+                                {
+                                    UnityEngine.Debug.LogError("DDS: File is not a DDS format file!");
+                                    return false;
+                                }
+                                DDSHeader ddSHeader = new DDSHeader(binaryReader);
+
+                                if (ddSHeader.ddspf.dwFourCC == DDSValues.uintDXT1)
+                                    tf = TextureFormat.DXT1;
+                                if (ddSHeader.ddspf.dwFourCC == DDSValues.uintDXT5)
+                                    tf = TextureFormat.DXT5;
+                            }
                             if (tf == TextureFormat.Alpha8)
                                 return false;
 
-
+                            // The DDS loader creates its own texture: free the placeholder if it was ours
+                            Texture2D placeholder = tex;
                             tex = LoadTextureDXT(bytes, tf);
+                            if (createdHere && placeholder != null)
+                                UnityEngine.Object.Destroy(placeholder);
                         }
                         else
                         {
@@ -715,22 +771,40 @@ namespace ToolbarControl_NS
             return (texture);
         }
 
+        // Textures loaded from file, by path. Icons are updated on every click, so without
+        // this cache every update read the file again and created a Texture2D that was never freed.
+        static Dictionary<string, Texture2D> textureCache = new Dictionary<string, Texture2D>();
+
         Texture2D GetTexture(string path, bool b)
         {
             //Log.Debug(ConfigInfo.debugMode, "GetTexture, path: " + KSPUtil.ApplicationRootPath + "GameData/" + path);
 
-            Texture2D tex = new Texture2D(16, 16, TextureFormat.ARGB32, false);
+            if (string.IsNullOrEmpty(path))
+                return null;
+
+            Texture2D tex;
+            // A cached texture that was destroyed compares equal to null in Unity: load it again
+            if (textureCache.TryGetValue(path, out tex) && tex != null)
+                return tex;
 
             // Since most mods have their button textures in files, try loading from the file first
-
+            tex = null;
             if (LoadImageFromFile(ref tex, KSPUtil.ApplicationRootPath + "GameData/" + path))
-                return tex;
-            if (GameDatabase.Instance.ExistsTexture(path))
             {
-                tex = GameDatabase.Instance.GetTexture(path, false);
+                // Keep it when Unity unloads unused assets on a scene change,
+                // otherwise every scene loads the icon from disk again
+                tex.hideFlags |= HideFlags.DontUnloadUnusedAsset;
+                textureCache[path] = tex;
                 return tex;
             }
+            if (tex != null)
+                Destroy(tex);
 
+            if (GameDatabase.Instance.ExistsTexture(path))
+            {
+                // GameDatabase keeps its own textures, no need to cache them here
+                return GameDatabase.Instance.GetTexture(path, false);
+            }
 
             Log.Error("Cannot find texture to load:" + path);
 
@@ -753,10 +827,10 @@ namespace ToolbarControl_NS
                 if (this.onTrue != null) tcOnTrue = doOnTrue;
                 Callback tcOnFalse = null;
                 if (this.onFalse != null) tcOnFalse = doOnFalse;
-                Callback tcOnHover = null;
-                if (this.onHover != null) tcOnHover = doOnHover;
-                Callback tcOnHoverOut = null;
-                if (this.onHoverOut != null) tcOnHoverOut = doOnHoverOut;
+                // Hover is always needed: ToolbarControl draws the stock tooltip itself,
+                // also for mods that did not pass a hover callback
+                Callback tcOnHover = doOnHover;
+                Callback tcOnHoverOut = doOnHoverOut;
                 Callback tcOnEnable = null;
                 if (this.onEnable != null) tcOnEnable = doOnEnable;
                 Callback tcOnDisable = null;
@@ -805,6 +879,7 @@ namespace ToolbarControl_NS
                 SetButtonInactive();
         }
 
+        // Hover on the stock button
         private void doOnHover()
         {
             if (stockActive)
@@ -883,21 +958,35 @@ namespace ToolbarControl_NS
         float tooltipX, tooltipY;
         Rect tooltipRect;
 
+        /// <summary>
+        /// The "show tooltips" setting; true when there is no game loaded yet (main menu)
+        /// </summary>
+        static bool ShowTooltips
+        {
+            get
+            {
+                if (HighLogic.CurrentGame == null)
+                    return true;
+                return HighLogic.CurrentGame.Parameters.CustomParams<TC>().showStockTooltips;
+            }
+        }
+
         void OnGUI()
         {
+            if (HighLogic.CurrentGame == null)
+                return;
             if (HighLogic.LoadedScene == GameScenes.SPACECENTER ||
                 HighLogic.LoadedScene == GameScenes.EDITOR ||
                 HighLogic.LoadedScene == GameScenes.FLIGHT ||
                 HighLogic.LoadedScene == GameScenes.TRACKSTATION)
             {
-                if (!HighLogic.CurrentGame.Parameters.CustomParams<TC>().showStockTooltips)
+                if (!ShowTooltips)
                     return;
                 if (drawTooltip && ToolTip != null && ToolTip.Trim().Length > 0)
                 {
                     if (Time.fixedTime - starttimeToolTipShown > HighLogic.CurrentGame.Parameters.CustomParams<TC>().hoverTimeout)
                         return;
 
-                    Rect brect = new Rect(Input.mousePosition.x, Input.mousePosition.y, 38, 38);
                     SetupTooltip();
                     GUI.Window(12342, tooltipRect, TooltipWindow, "");
                 }
@@ -994,7 +1083,7 @@ namespace ToolbarControl_NS
                 return false;
             foreach (var b in tcList)
             {
-                if (b.stockActive)
+                if (b.blizzyActive)
                 {
                     if (b.blizzyButton == blizzyButton)
                     {
@@ -1023,7 +1112,12 @@ namespace ToolbarControl_NS
                 doSetTrueValue = makeCall;
             }
             if (stockButton == null && blizzyButton == null)
+            {
+                // Hidden button: only remember the state, for when it is shown again
+                if (!stockActive && !blizzyActive)
+                    buttonActive = true;
                 return;
+            }
             doSetTrue = false;
 
             if (stockActive)
@@ -1075,7 +1169,12 @@ namespace ToolbarControl_NS
                 doSetFalseValue = makeCall;
             }
             if (stockButton == null && blizzyButton == null)
+            {
+                // Hidden button: only remember the state, for when it is shown again
+                if (!stockActive && !blizzyActive)
+                    buttonActive = false;
                 return;
+            }
             doSetFalse = false;
 
             if (stockButton != null && stockActive)
@@ -1086,9 +1185,14 @@ namespace ToolbarControl_NS
             //else
             if (ToolbarManager.ToolbarAvailable && blizzyActive)
             {
-                blizzyButton.TexturePath = BlizzyToolbarIconInactive;
-                try { blizzyButton.BigTexturePath = StockToolbarIconInactive; }
-                catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
+                if (blizzyButton != null)
+                {
+                    blizzyButton.TexturePath = BlizzyToolbarIconInactive;
+                    try { blizzyButton.BigTexturePath = StockToolbarIconInactive; }
+                    catch { Log.Error("****** Blizzy toolbar needs updating ******"); }
+                }
+                else
+                    Log.Error("SetFalse called before blizzyButton is initialized");
                 if (onFalse != null && makeCall)
                     onFalse();
             }

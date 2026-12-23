@@ -130,7 +130,10 @@ namespace ToolbarControl_NS
         {
             if (line.Length >= 7 && line.Substring(0, 7) == "<IMAGE=")
             {
-                string s = line.Substring(7, line.Length - 8);
+                // Strip "<IMAGE=" and the closing ">" (if present)
+                string s = line.Substring(7).TrimEnd();
+                if (s.EndsWith(">"))
+                    s = s.Substring(0, s.Length - 1);
 
                 Log.Debug(ConfigInfo.debugMode, "Process line, image: " + s);
                 Texture2D image = new Texture2D(2, 2, TextureFormat.ARGB32, false);
@@ -167,7 +170,7 @@ namespace ToolbarControl_NS
                         GUILayout.EndHorizontal();
                         l = "";
                     }
-                    if (imgcnt <= images.Count)
+                    if (imgcnt < images.Count)
                     {
                         GUILayout.BeginHorizontal();
                         GUILayout.FlexibleSpace();

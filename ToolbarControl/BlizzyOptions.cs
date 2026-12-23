@@ -24,6 +24,8 @@ namespace ToolbarControl_NS
         void Start()
         {
             startupCompleted = true;
+            // Registrations during startup were not written one by one; write them now
+            ToolbarControl.SaveDeferredData();
 #if false
             if (ToolbarControl.registeredMods.Count == 1)
                 Destroy(this);
@@ -114,7 +116,7 @@ namespace ToolbarControl_NS
             GUILayout.Label("For each mod, select which toolbar to put it's button on.");
             GUILayout.EndHorizontal();
             GUILayout.BeginHorizontal();
-            GUILayout.Label("If the Blizzy toolbar is not installed, all buttons will be put on the stock toolbar, regardless of the setting");
+            GUILayout.Label("If the Blizzy toolbar is not installed, all buttons that are not hidden will be put on the stock toolbar");
             GUILayout.EndHorizontal();
 
             GUILayout.Space(10);
@@ -144,8 +146,9 @@ namespace ToolbarControl_NS
                     {
                         ToolbarControl.registeredMods[mod.modId].useBlizzy = false;
                     }
-                    else
+                    else if (stock || ToolbarManager.ToolbarAvailable)
                     {
+                        // Without the Blizzy toolbar there is nothing to switch to, so stock stays selected
                         ToolbarControl.registeredMods[mod.modId].useStock = stock;
                         ToolbarControl.registeredMods[mod.modId].useBlizzy = !stock;
                     }
@@ -153,6 +156,8 @@ namespace ToolbarControl_NS
                     doUseButtons = true;
                 }
 
+                // Blizzy and Both can't be chosen when the Blizzy toolbar is not installed
+                GUI.enabled = ToolbarManager.ToolbarAvailable;
                 bool blizzy = GUILayout.Toggle(mod.useBlizzy, "", GUILayout.Width(50));
 
                 if (blizzy != ToolbarControl.registeredMods[mod.modId].useBlizzy)
@@ -180,8 +185,7 @@ namespace ToolbarControl_NS
 
                     doUseButtons = true;
                 }
-                if (!ToolbarControl.registeredMods[mod.modId].noneAllowed)
-                    GUI.enabled = false;
+                GUI.enabled = ToolbarControl.registeredMods[mod.modId].noneAllowed;
                 bool none = (!stock & !blizzy);
                 bool newnone = GUILayout.Toggle(none, "", GUILayout.Width(25));
                 if (newnone != none)
@@ -196,10 +200,11 @@ namespace ToolbarControl_NS
                 if (doUseButtons)
                 {
                     ToolbarControl.SaveData();
-                    if (ToolbarControl.registeredMods[mod.modId].modToolbarControl != null)
-                        ToolbarControl.registeredMods[mod.modId].modToolbarControl.UseButtons(mod.modId);
+                    var controls = ToolbarControl.registeredMods[mod.modId].modToolbarControls;
+                    if (controls.Count > 0)
+                        controls[0].UseButtons(mod.modId);
                     else
-                        Log.Debug(ConfigInfo.debugMode, "mod.Key: " + mod.modId + " modToolbarControl is null");
+                        Log.Debug(ConfigInfo.debugMode, "mod.Key: " + mod.modId + " has no ToolbarControl in this scene");
                 }
                 GUI.enabled = true;
                 GUILayout.Label(" " + mod.displayName);

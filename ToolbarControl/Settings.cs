@@ -22,7 +22,7 @@ namespace ToolbarControl_NS
 
 
         [GameParameters.CustomParameterUI("Show tooltips for stock & Blizzy toolbar",
-            toolTip ="Blizzy tooltip setting may need to restart SKP")]
+            toolTip ="Blizzy tooltip setting may need to restart KSP")]
         public bool showStockTooltips = true;
 
         [GameParameters.CustomFloatParameterUI("Tooltip timeout", minValue = 0.5f, maxValue = 5.0f, asPercentage = false, displayFormat = "0.0",
@@ -50,8 +50,9 @@ namespace ToolbarControl_NS
         {
             if (oldDebugMode != debugMode)
             {
-                ConfigInfo.Instance.SaveData();
+                // Update first: if saving fails it must not be retried every frame
                 oldDebugMode = debugMode;
+                ConfigInfo.Instance.SaveData(debugMode);
             }
             return true;
         }
